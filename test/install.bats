@@ -71,7 +71,7 @@ print('ok')
   [ "$output" = "ok" ]
 }
 
-@test "install Notification hook carries the idle_prompt matcher" {
+@test "install Notification hook carries the idle_prompt + permission_prompt matchers" {
   run bash "$REPO/install.sh"
   [ "$status" -eq 0 ]
   run python3 -c "
@@ -79,6 +79,7 @@ import json
 d = json.load(open('$HOME/.claude/settings.json'))
 n = d['hooks']['Notification']
 assert any('idle_prompt' in str(h.get('matcher','')) or 'idle_prompt' in str(h.get('matchers','')) for h in n), n
+assert any('permission_prompt' in str(h.get('matcher','')) or 'permission_prompt' in str(h.get('matchers','')) for h in n), n
 print('ok')
 "
   [ "$status" -eq 0 ]

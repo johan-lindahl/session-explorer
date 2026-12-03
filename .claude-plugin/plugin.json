@@ -53,7 +53,7 @@
     ],
     "Notification": [
       {
-        "matcher": "idle_prompt",
+        "matcher": "idle_prompt|permission_prompt",
         "hooks": [
           {
             "type": "command",

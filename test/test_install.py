@@ -45,8 +45,8 @@ def test_install_creates_symlink_and_settings(tmp_path):
     for evt in ("UserPromptSubmit", "Stop", "Notification", "SessionEnd"):
         cmds = [h["command"] for h in hooks[evt]]
         assert any(c.endswith("hooks/session-live.sh") for c in cmds), (evt, cmds)
-    # Notification carries the idle_prompt matcher.
-    assert hooks["Notification"][0]["matchers"] == ["idle_prompt"]
+    # Notification carries the idle_prompt + permission_prompt matchers.
+    assert hooks["Notification"][0]["matchers"] == ["idle_prompt", "permission_prompt"]
 
 
 def test_install_idempotent(tmp_path):

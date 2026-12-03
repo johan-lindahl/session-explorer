@@ -85,13 +85,13 @@ ss.append({"matchers": [], "command": live_cmd})
 hooks["SessionStart"] = ss
 
 # The live dispatcher on the other lifecycle events. Notification carries the
-# idle_prompt matcher; the rest match everything.
+# idle_prompt + permission_prompt matchers; the rest match everything.
 hooks["UserPromptSubmit"] = _strip_ours("UserPromptSubmit") + [
     {"matchers": [], "command": live_cmd}]
 hooks["Stop"] = _strip_ours("Stop") + [
     {"matchers": [], "command": live_cmd}]
 hooks["Notification"] = _strip_ours("Notification") + [
-    {"matchers": ["idle_prompt"], "command": live_cmd}]
+    {"matchers": ["idle_prompt", "permission_prompt"], "command": live_cmd}]
 hooks["SessionEnd"] = _strip_ours("SessionEnd") + [
     {"matchers": [], "command": live_cmd}]
 
