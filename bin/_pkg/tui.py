@@ -1343,6 +1343,7 @@ class SessionExplorerApp(App):
         # 1 = active only, 2 = all (incl. unnamed).
         self._view_mode: int = 0
         self._compact: bool = False   # narrow-pane layout; see _set_compact
+        self._pane_width: "int | None" = None  # last Resize width (self.size lags it)
         # Flips after the first rescan so the empty-state can switch from
         # "press F5 to scan" to "no sessions found".
         self._scanned: bool = False
@@ -1935,7 +1936,13 @@ class SessionExplorerApp(App):
             self._reveal(fnode)
             self._move_cursor_to(fnode)
             self._pending_select_node = None
-        elif prev_cursor is not None:
+        else:
+            self._apply_cursor_identity(prev_cursor)
+
+    def _apply_cursor_identity(self, prev_cursor: "tuple | None") -> None:
+        """Put the cursor back on a _cursor_identity() result, if it still has
+        a row (a session) or node (a project/folder)."""
+        if prev_cursor is not None:
             kind, *key = prev_cursor
             if kind == "sid":
                 self._restore_cursor_to_sid(key[0])
@@ -1988,22 +1995,62 @@ class SessionExplorerApp(App):
         path (spinner, live refresh, worktree flip) honours the layout."""
         if self._compact:
             # Tree padding (2) + scrollbar room (2) come out of the pane width.
-            return _compact_row_label({"sid": sid, **data}, glyph,
-                                      max(10, self.size.width - 4))
+            width = self._pane_width or self.size.width
+            return _compact_row_label({"sid": sid, **data}, glyph, max(10, width - 4))
         return _row_label(sid, data, depth, glyph, wt_state)
 
     def _set_compact(self, on: bool) -> None:
-        """Switch layout. No-op unless the mode actually flips."""
+        """Switch layout. No-op unless the mode actually flips.
+
+        The Mac and the phone take turns on one window, so the round trip must
+        not cost the Mac its place: entering compact remembers where the cursor
+        was (often a stopped session or a folder, which have no compact row) and
+        prefers the already-docked session so cursor-follow doesn't swap the
+        dock; leaving compact puts the cursor back there — unless the user
+        browsed to another agent on the phone, which then wins."""
         if on == self._compact:
             return
-        self._compact = on
-        self.set_class(on, "-compact")
-        if not on:
+        if on:
+            self._compact_saved = self._cursor_identity()
+            self._compact = True
+            self.set_class(True, "-compact")
+            self._compact_entry_sid = None
+            self._populate()
+            # Tree resolves cursor_node lazily: read where the rebuild left the
+            # cursor only after the refresh, or it still reports the old row.
+            self.call_after_refresh(self._after_enter_compact)
+        else:
+            here = self._selected_sid()
+            browsed = here != getattr(self, "_compact_entry_sid", None)
+            self._compact = False
+            self.set_class(False, "-compact")
             self.title = "session-explorer"
-        self._repopulate_preserving_cursor()
+            self._populate()
+            if browsed:
+                self._restore_cursor_to_sid(here)
+            else:
+                self._apply_cursor_identity(getattr(self, "_compact_saved", None))
+
+    def _after_enter_compact(self) -> None:
+        if not self._compact:
+            return
+        docked = getattr(self, "_docked_sid", None)
+        if (self._cursor_identity() != self._compact_saved
+                and docked in self._row_nodes):
+            self._move_cursor_to(self._row_nodes[docked][0])
+            self.call_after_refresh(self._record_compact_entry)
+        else:
+            self._record_compact_entry()
+
+    def _record_compact_entry(self) -> None:
+        self._compact_entry_sid = self._selected_sid()
 
     def on_resize(self, event) -> None:
-        self._set_compact(event.size.width < COMPACT_WIDTH)
+        self._pane_width = event.size.width
+        narrow = event.size.width < COMPACT_WIDTH
+        if narrow and self._compact:
+            self._relabel_live_rows()   # e.g. phone rotated: refit the rows
+        self._set_compact(narrow)
 
     def _cursor_identity(self) -> "tuple | None":
         """What the cursor is on, independent of line: ("sid", sid) for a

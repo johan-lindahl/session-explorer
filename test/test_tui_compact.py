@@ -143,3 +143,45 @@ async def test_relabel_and_spinner_keep_compact_labels(tmp_path):
         assert "msgs" not in text
         assert "zeta" in text
         assert Text(text).cell_len <= NARROW[0]
+
+
+async def test_round_trip_restores_cursor_on_stopped_session(tmp_path):
+    # Review finding 1: at the Mac the cursor sits on a stopped session; the
+    # phone attaching (compact) must not lose that place for the Mac.
+    app = _setup(tmp_path, _fixture_sessions(), {"a1": "working", "b1": "idle"})
+    async with app.run_test(size=WIDE) as pilot:
+        await pilot.pause()
+        app._move_cursor_to(app._row_nodes["a3"][0])
+        await pilot.pause()
+        await pilot.resize_terminal(*NARROW)
+        await pilot.pause()
+        await pilot.resize_terminal(*WIDE)
+        await pilot.pause()
+        assert app._selected_sid() == "a3"
+
+
+async def test_round_trip_keeps_cursor_the_phone_moved_to(tmp_path):
+    app = _setup(tmp_path, _fixture_sessions(), {"a1": "working", "b1": "idle"})
+    async with app.run_test(size=WIDE) as pilot:
+        await pilot.pause()
+        app._move_cursor_to(app._row_nodes["a3"][0])
+        await pilot.resize_terminal(*NARROW)
+        await pilot.pause()
+        # Browse on the phone to the live row the cursor did NOT land on.
+        target = "b1" if app._selected_sid() != "b1" else "a1"
+        app._move_cursor_to(app._row_nodes[target][0])
+        await pilot.pause()
+        await pilot.resize_terminal(*WIDE)
+        await pilot.pause()
+        assert app._selected_sid() == target
+
+
+async def test_width_change_within_compact_refits_labels(tmp_path):
+    # Review finding 2: rotating the phone (45 → 25 cols) must refit rows.
+    app = _setup(tmp_path, _fixture_sessions(), {"a1": "working"})
+    async with app.run_test(size=(45, 30)) as pilot:
+        await pilot.pause()
+        await pilot.resize_terminal(25, 30)
+        await pilot.pause()
+        text = _plain(app._row_nodes["a1"][0].label)
+        assert Text(text).cell_len <= 25 - 4
