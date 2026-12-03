@@ -58,6 +58,22 @@ async def test_q_with_no_resources_shows_hint_then_persists_off_render(index_pat
 
 
 @pytest.mark.asyncio
+async def test_queue_pane_is_laid_out_tall_enough_for_its_content(index_path):
+    # v1.22.0 regression: wrapping preview+queues in the auto-height #extras
+    # made their `max-height: 40%` resolve against an unresolved parent height,
+    # so the pane collapsed to its 1-row border and the text was clipped
+    # (an "empty" Queues pane). Border (1) + hint (2 lines) must fit.
+    app = SessionExplorerApp(index_path=index_path)
+    async with app.run_test(size=(94, 60)) as pilot:
+        await pilot.pause()
+        await pilot.press("q")
+        await pilot.pause()
+        pane = app.query_one("#queues")
+        assert pane.display is True
+        assert pane.region.height >= 3
+
+
+@pytest.mark.asyncio
 async def test_q_toggle_persists_flag(index_path):
     app = SessionExplorerApp(index_path=index_path)
     async with app.run_test() as pilot:
