@@ -143,6 +143,9 @@ RECONCILE_POLL_INTERVAL = 60.0  # seconds between relocated-transcript heals
 EXPIRY_POLL_INTERVAL = 3600.0   # seconds between folder-expiry-rule passes
 SUMMARY_MIN_MSGS = 8  # skip auto-summaries for sessions shorter than this
 LIVE_PREVIEW_LINES = 24  # max lines of live snapshot shown below the metadata
+COMPACT_WIDTH = 50  # below this many columns the explorer goes compact: a flat
+                    # list of running sessions (phone over SSH). Derived from
+                    # the live width on every resize — never a stored setting.
 DOCK_SYNC_DEBOUNCE = 0.2  # seconds the tree cursor must settle before the
                           # docked pane follows it (coalesces hold-scroll churn)
 
@@ -235,6 +238,39 @@ def _column_header() -> str:
     GUIDE_DEPTH + NAME_W)."""
     name_region = NAME_W + 2 * GUIDE_DEPTH
     return " " * GLYPH_W + f"{'NAME':<{name_region}}" + " " * WT_W + _stat_suffix("AGE", "~TOK", "CTX", "MSGS", "    ", "FIRST PROMPT")
+
+
+def _compact_row_label(s: dict, glyph: str, width: int) -> str:
+    """Compact-layout leaf row: glyph + display name (folder prefix dropped) +
+    age, fitted to `width` cells. Pad/truncate on the raw name, escape last
+    (backslashes are zero-width — see _esc)."""
+    _, display = split_path(s.get("name_cached"))
+    display = display or (s.get("sid") or "")[:8]
+    name_w = max(4, width - GLYPH_W - 5)
+    if len(display) > name_w:
+        display = display[: name_w - 1] + "…"
+    age = fmt_age(s.get("last_active_at"))
+    return glyph + _esc(f"{display:<{name_w}}") + f" {age:>4}"
+
+
+def _compact_title(states: dict) -> str:
+    """Header title in the compact layout: what the phone glance is for."""
+    if not states:
+        return "no running sessions"
+    working = sum(1 for st in states.values() if st == "working")
+    return f"{len(states) - working} waiting · {working} working"
+
+
+def _leaf_worktree_state(s: dict) -> "str | None":
+    """Worktree glyph state for a session row (live / dead / None)."""
+    wt = _worktree_state(s.get("project_path"))
+    if wt is None and s.get("worktree_leaf") and s.get("project_path"):
+        # Relocated worktree-born session: project_path is the root, so derive
+        # the glyph from its reconstructed worktree path (dead until resume
+        # rebuilds it).
+        wt = _worktree_state(os.path.join(
+            s["project_path"], ".claude", "worktrees", s["worktree_leaf"]))
+    return wt
 
 
 def _summary_header(s: dict) -> str:
@@ -1233,6 +1269,11 @@ class SearchScreen(ModalScreen):
 class SessionExplorerApp(App):
     CSS = """
     #treepane { width: 1fr; }
+    #extras { height: auto; max-height: 60%; }
+    /* Compact layout (narrow pane): hide the extras wrapper rather than the
+       preview/queues themselves — their inline display toggles would beat a
+       stylesheet rule, and must survive the round trip untouched. */
+    App.-compact #extras, App.-compact Footer { display: none; }
     #colheader { height: 1; padding: 0 1; color: $accent; text-style: bold; }
     #empty-state { padding: 2 2; color: $text-muted; }
     #queues { height: auto; max-height: 40%; padding: 0 1; border-top: solid $accent; }
@@ -1301,6 +1342,7 @@ class SessionExplorerApp(App):
         # Display mode cycled by Tab: 0 = named + active (default),
         # 1 = active only, 2 = all (incl. unnamed).
         self._view_mode: int = 0
+        self._compact: bool = False   # narrow-pane layout; see _set_compact
         # Flips after the first rescan so the empty-state can switch from
         # "press F5 to scan" to "no sessions found".
         self._scanned: bool = False
@@ -1432,8 +1474,9 @@ class SessionExplorerApp(App):
         # right: the explorer is the left tmux pane, so a right-side preview gets
         # squeezed against a docked session. Vertical stacking suits the narrow
         # left pane. See 2026-07-01 session-summaries design.
-        yield Vertical(self._colheader, self._tree, self._preview,
-                       self._queues, self._empty, id="treepane")
+        yield Vertical(self._colheader, self._tree,
+                       Vertical(self._preview, self._queues, id="extras"),
+                       self._empty, id="treepane")
         self._filter = Input(placeholder="filter…", id="filter")
         self._filter.display = False
         self._filter.disabled = True  # also prevents focus while hidden
@@ -1532,6 +1575,8 @@ class SessionExplorerApp(App):
         # tmux-hosted layout (it has nowhere to render otherwise).
         if self._tmux_enabled and self._usage_enabled():
             self._start_usage()
+        # Compact layout if we start narrow (e.g. launched/attached from a phone).
+        self._set_compact(self.size.width < COMPACT_WIDTH)
 
     def _tmux_decline_marker(self) -> str:
         return os.path.join(self._claude_dir(), ".session-explorer.tmux-declined")
@@ -1725,6 +1770,10 @@ class SessionExplorerApp(App):
                 _s["summary_msg_count"] = _se.get("msg_count")
         fs_data = _fs.load(_fs.default_path_for(self._index_path))
         live_ids = set(self._live_states)
+        if self._compact:
+            self._populate_compact(data, fs_data, live_ids)
+            self._restore_after_populate(prev_cursor)
+            return
         from datetime import datetime as _dt, timezone as _tz
         _now = _dt.now(_tz.utc)
         _rules_cache: dict = {}
@@ -1828,21 +1877,14 @@ class SessionExplorerApp(App):
                 if self._matches(sid, s):
                     glyph = _glyph(self._live_states.get(sid), self._spinner_frame,
                                    self._ours_flag(sid))
-                    wt = _worktree_state(s.get("project_path"))
-                    if wt is None and s.get("worktree_leaf") and s.get("project_path"):
-                        # Relocated worktree-born session: project_path is the
-                        # root, so derive the glyph from its reconstructed
-                        # worktree path (dead until resume rebuilds it).
-                        wt = _worktree_state(os.path.join(
-                            s["project_path"], ".claude", "worktrees",
-                            s["worktree_leaf"]))
+                    wt = _leaf_worktree_state(s)
                     rules = rules_for(project)
                     st = _expiry.status(s, rules, _now) if rules else None
                     if st and _expiry.is_expired(st) and sid in self._expiry_skips:
                         st["skip_reason"] = self._expiry_skips[sid]
                     s = {**s, "expiry": st}
                     leaf = parent.add_leaf(
-                        _row_label(sid, s, child_depth, glyph, wt),
+                        self._leaf_label(sid, s, child_depth, glyph, wt),
                         data={"sid": sid, **s, "worktree_state": wt,
                               "project_display": label})
                     self._row_nodes[sid] = (leaf, child_depth)
@@ -1875,6 +1917,10 @@ class SessionExplorerApp(App):
             # tree depth 1.
             render(proj_node, project, label, [], node, child_depth=1)
 
+        self._restore_after_populate(prev_cursor)
+
+    def _restore_after_populate(self, prev_cursor: "tuple | None") -> None:
+        """Tail of every rebuild (full or compact)."""
         # Honor a pending select (a just-created / just-moved session, or a
         # just-moved folder) once its row exists: open its ancestors so it is
         # visible, then put the cursor on it. Otherwise keep the cursor on the
@@ -1897,6 +1943,67 @@ class SessionExplorerApp(App):
                 fnode = self._find_node(key[0], key[1])
                 if fnode is not None:
                     self._move_cursor_to(fnode)
+
+    def _populate_compact(self, data: dict, fs_data: dict, live_ids: set) -> None:
+        """Compact layout body of _populate: a flat list of every running
+        session — regardless of view mode (Tab/u) and open projects (o), since
+        on a phone the question is only "which agents are running / waiting".
+        Order follows the full tree (project label, then each node's sessions
+        before its sorted folders) so the list is stable while browsing."""
+        tree = build_nested_tree(data, fs_data, include_unnamed=True,
+                                 live_ids=live_ids, live_only=True)
+        root = self._tree.root
+        root.expand()
+        self._colheader.display = False
+        self.title = _compact_title(self._live_states)
+        self.sub_title = ""
+        added = 0
+
+        def walk(node: dict, label: str) -> None:
+            nonlocal added
+            for sid, s in node["_sessions"]:
+                if not self._matches(sid, s):
+                    continue
+                wt = _leaf_worktree_state(s)
+                leaf_data = {"sid": sid, **s, "worktree_state": wt,
+                             "project_display": label}
+                glyph = _glyph(self._live_states.get(sid), self._spinner_frame,
+                               self._ours_flag(sid))
+                leaf = root.add_leaf(self._leaf_label(sid, leaf_data, 0, glyph, wt),
+                                     data=leaf_data)
+                self._row_nodes[sid] = (leaf, 0)
+                added += 1
+            for name in sorted(node["_folders"]):
+                walk(node["_folders"][name], label)
+
+        for project in sorted(tree, key=lambda r: tree[r]["_label"].lower()):
+            walk(tree[project], tree[project]["_label"])
+        self._empty.update("no running sessions")
+        self._empty.display = added == 0
+        self._tree.display = added > 0
+
+    def _leaf_label(self, sid: str, data: dict, depth: int, glyph: str,
+                    wt_state: "str | None") -> str:
+        """The one place a session row's label is built, so every relabel
+        path (spinner, live refresh, worktree flip) honours the layout."""
+        if self._compact:
+            # Tree padding (2) + scrollbar room (2) come out of the pane width.
+            return _compact_row_label({"sid": sid, **data}, glyph,
+                                      max(10, self.size.width - 4))
+        return _row_label(sid, data, depth, glyph, wt_state)
+
+    def _set_compact(self, on: bool) -> None:
+        """Switch layout. No-op unless the mode actually flips."""
+        if on == self._compact:
+            return
+        self._compact = on
+        self.set_class(on, "-compact")
+        if not on:
+            self.title = "session-explorer"
+        self._repopulate_preserving_cursor()
+
+    def on_resize(self, event) -> None:
+        self._set_compact(event.size.width < COMPACT_WIDTH)
 
     def _cursor_identity(self) -> "tuple | None":
         """What the cursor is on, independent of line: ("sid", sid) for a
@@ -3041,6 +3148,8 @@ class SessionExplorerApp(App):
                 self._restore_cursor_to_sid(sid)
             else:
                 self._relabel_live_rows()
+            if self._compact:
+                self.title = _compact_title(self._live_states)
         ended = prev_live - set(new_states)
         if ended:
             self._maybe_offer_worktree_cleanup(ended)
@@ -3084,6 +3193,8 @@ class SessionExplorerApp(App):
         Mode 2 (all) always shows every session, so liveness never changes
         membership. Mode 0 only conditionally shows *unnamed* live sessions, so
         only an unnamed flip matters (a named session is always present)."""
+        if self._compact:
+            return set(old) != set(new)   # compact lists live sessions only
         if self._view_mode == 2:
             return False
         if self._view_mode == 1:
@@ -3103,7 +3214,7 @@ class SessionExplorerApp(App):
             data = leaf.data or {}
             glyph = _glyph(self._live_states.get(sid), self._spinner_frame,
                            self._ours_flag(sid))
-            leaf.set_label(_row_label(sid, data, depth, glyph, data.get("worktree_state")))
+            leaf.set_label(self._leaf_label(sid, data, depth, glyph, data.get("worktree_state")))
 
     def _set_worktree_state(self, sid: str, state: "str | None") -> None:
         """Update one row's cached worktree state and repaint its glyph in place.
@@ -3119,7 +3230,7 @@ class SessionExplorerApp(App):
         leaf.data["worktree_state"] = state
         glyph = _glyph(self._live_states.get(sid), self._spinner_frame,
                        self._ours_flag(sid))
-        leaf.set_label(_row_label(sid, leaf.data, depth, glyph, state))
+        leaf.set_label(self._leaf_label(sid, leaf.data, depth, glyph, state))
 
     def _apply_worktree_removal(self, sid: str, path: str, size: str) -> None:
         """Remove the worktree directory and reflect the outcome in the UI.
@@ -3493,7 +3604,7 @@ class SessionExplorerApp(App):
             if node is None or state != "working":
                 continue
             leaf, depth = node
-            leaf.set_label(_row_label(sid, leaf.data or {}, depth,
+            leaf.set_label(self._leaf_label(sid, leaf.data or {}, depth,
                                       _glyph(state, self._spinner_frame,
                                              self._ours_flag(sid)),
                                       (leaf.data or {}).get("worktree_state")))
