@@ -133,6 +133,7 @@ WT_W = 4  # display width of the worktree-indicator column (after the name field
 SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 IDLE_GLYPH = "○"   # idle, peek-only (running in a separate terminal)
 OURS_GLYPH = "●"   # idle, accessible (running in our tmux — Enter to jump in)
+NEEDS_INPUT_GLYPH = "!"  # blocked on a permission prompt (live.NEEDS_INPUT)
 WT_GLYPH = "⎇"  # marks a git-worktree session (blank = normal "root" checkout)
 SPINNER_INTERVAL = 0.2   # seconds between spinner frames
 LIVE_POLL_INTERVAL = 2.0  # seconds between registry polls
@@ -162,6 +163,8 @@ def _glyph(state: "str | None", frame: int, ours: "bool | None" = None) -> str:
     if state == "working":
         ch = SPINNER_FRAMES[frame % len(SPINNER_FRAMES)]
         return f"[green]{ch}[/] "
+    if state == "needs_input":
+        return f"[yellow]{NEEDS_INPUT_GLYPH}[/] "  # same for ours / elsewhere
     if state == "idle":
         if ours is True:
             return f"[green]{OURS_GLYPH}[/] "      # accessible: solid ●
@@ -395,6 +398,7 @@ def _help_text() -> str:
         "Sessions running right now are flagged in the left column:",
         "  [green]⠿[/] spinner = working    [green]●[/] = idle, started here (Enter to jump in)",
         "  [green]○[/] = idle, running in another terminal (peek-only via Space)",
+        "  [yellow]![/] = waiting for your permission (a tool-approval prompt)",
         "The subtitle shows [b]● N active[/]. Live rows refresh from their",
         "transcript about every 2s, so the first prompt, message count, tokens",
         "and context % fill in and tick up as the agent works. Live sessions",
@@ -1302,7 +1306,7 @@ class SessionExplorerApp(App):
         self._scanned: bool = False
         # The live rescan progress modal while a scan runs, else None.
         self._rescan_screen: RescanScreen | None = None
-        # Live-session state: sid -> "working"|"idle", refreshed by _poll_live.
+        # Live-session state: sid -> "working"|"idle"|"needs_input", refreshed by _poll_live.
         self._live_states: dict[str, str] = {}
         self._spinner_frame: int = 0
         self._wt_size_cache: dict[str, str] = {}   # sid -> human size, lazy
