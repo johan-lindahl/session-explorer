@@ -3,6 +3,16 @@
 All notable changes to session-explorer are documented here. This project
 follows [semantic versioning](https://semver.org/).
 
+## 1.22.1
+
+### Fixed
+- **The Queues pane showed up empty.** Since v1.22.0 the preview and Queues
+  panes sit in a shared wrapper whose height follows its content, and their
+  `max-height: 40%` then had nothing to measure against: the Queues pane
+  collapsed to its one-row border line (its text clipped away), and the preview
+  got only a fraction of its intended height. Both now cap at 40% of the window
+  height (`40vh`), restoring the pre-1.22 layout.
+
 ## 1.22.0
 
 ### Added

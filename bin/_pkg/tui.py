@@ -1276,9 +1276,9 @@ class SessionExplorerApp(App):
     App.-compact #extras, App.-compact Footer { display: none; }
     #colheader { height: 1; padding: 0 1; color: $accent; text-style: bold; }
     #empty-state { padding: 2 2; color: $text-muted; }
-    #queues { height: auto; max-height: 40%; padding: 0 1; border-top: solid $accent; }
+    #queues { height: auto; max-height: 40vh; padding: 0 1; border-top: solid $accent; }
     Tree { padding: 0 1; width: 1fr; }
-    #preview { height: auto; max-height: 40%; padding: 0 1; border-top: solid $accent; }
+    #preview { height: auto; max-height: 40vh; padding: 0 1; border-top: solid $accent; }
     HelpScreen { align: center middle; }
     #help { width: 78; max-width: 90%; height: auto; max-height: 90%;
             padding: 1 2; border: round $accent; background: $surface; }
