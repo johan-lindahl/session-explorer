@@ -228,6 +228,22 @@ session-explorer index --gc --retention-days 7
 `--dry-run` reports the count (and how many live sessions it skipped) without
 deleting anything.
 
+## Monitoring from a phone
+
+The explorer runs in its own tmux server, so you can attach to it from a phone
+over SSH (e.g. Termius + Tailscale) and watch your agents while away:
+
+```bash
+tmux -L session-explorer attach -t explorer
+```
+
+When the explorer's pane is narrower than 50 columns it switches to a compact
+layout on its own: a flat list of running agents (spinner = working, `●`/`○` =
+waiting for you, yellow `!` = waiting for a permission prompt) with a
+`N waiting · M working` title. Moving the cursor docks that agent beside the
+list, as on the desktop. Detach with `Ctrl-b d`; touching the desktop again
+restores the full layout.
+
 ## Uninstall
 
 Uninstalling restores your original `cleanupPeriodDays` (saved when you enabled

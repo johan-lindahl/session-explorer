@@ -436,7 +436,8 @@ A new sidecar, **separate from the index and folder store**. Volatile runtime st
   "version": 1,
   "sessions": {
     "<session_id>": {
-      "state": "working",            // "working" | "idle"
+      "state": "working",            // "working" | "idle" | "needs_input"
+      "needs_input_at": "…",          // only while needs_input: when the prompt was recorded
       "pid": 12345,                   // Claude process pid, recorded at SessionStart only
       "last_seen": "2026-05-29T07:08:00Z",
       "transcript_path": "/Users/.../<uuid>.jsonl",
@@ -455,10 +456,12 @@ A dispatcher script `hooks/session-live.sh` reads the hook payload on stdin and 
 | `SessionStart` | — | upsert entry; `state=idle`; record `pid` (from `$PPID`); `last_seen=now` |
 | `UserPromptSubmit` | — | `state=working`; `last_seen=now` |
 | `Stop` | — | `state=idle`; `last_seen=now` |
-| `Notification` | `idle_prompt` | `state=idle`; `last_seen=now` |
+| `Notification` | `idle_prompt\|permission_prompt` | `idle_prompt` → `state=idle`; `permission_prompt` → `state=needs_input`, `needs_input_at=now`, record `transcript_path` (the hook passes `notification_type` as `--kind`); `last_seen=now` |
 | `SessionEnd` | — | remove entry (best-effort) |
 
 State stays `working` for the whole turn (between `UserPromptSubmit` and `Stop`), so a long-running tool call with no JSONL writes is still correctly "working". `--pid` is recorded only on SessionStart.
+
+**Waiting on a permission prompt (`needs_input`).** Claude Code's `permission_prompt` notification fires once a tool-approval prompt has waited ~6 s without a keystroke. Nothing fires when the user answers it, and the plugin deliberately registers no per-tool hook (`PostToolUse` would run on every tool call; `PermissionRequest` is decision-capable). Instead `live.poll` *reports* a `needs_input` entry as `working` once its transcript's mtime is newer than `needs_input_at` — the approved tool ran and wrote its result. The demotion is not written back; `Stop`/`UserPromptSubmit` overwrite the state as usual. A missing transcript keeps `needs_input`.
 
 ### Death detection
 
@@ -480,9 +483,19 @@ Two `set_interval` timers, neither of which re-reads JSONLs or reindexes (that s
   tokens, context %) from the transcript on each ~2s poll, off the UI thread
   (only the live sessions are re-read; F5 remains the full reindex).
 
-Glyphs: **working** → animated green spinner; **open but idle** → steady dim `○`; **inactive** → nothing. The subtitle shows the active count, e.g. `· ● N active`.
+Glyphs: **working** → animated green spinner; **open but idle** → steady dim `○`; **waiting for permission** → yellow `!`; **inactive** → nothing. The subtitle shows the active count, e.g. `· ● N active`.
 
 **Live sessions surface even when unnamed.** Unnamed sessions are hidden by default (in view mode 0), but a currently-live one (working *or* idle) is always shown in mode 0 — `build_nested_tree()` takes a `live_ids` escape hatch. When a live unnamed session dies it reverts to hidden on the next poll; that visibility change drives a full repopulate (rather than an in-place label rewrite) which preserves the cursor. This is orthogonal to the view-mode cycle (`Tab`) and to "kept": liveness is "shown", never "named", and never affects retention.
+
+### Compact layout (narrow pane — phone over SSH)
+
+The explorer can be monitored from a phone by attaching to its tmux server over SSH (`tmux -L session-explorer attach -t explorer`). tmux sizes the shared window to the most recently active client, so on the phone the explorer pane is ~35 columns wide. Below `COMPACT_WIDTH` (50) columns the TUI switches **automatically** to a compact layout, and back when it widens again (the Mac's next keypress). It is derived from the live width on every resize — never a stored setting, never a key.
+
+- The tree becomes a **flat list of every running session** (no project/folder nodes), regardless of view mode (`Tab`) and open projects (`o`); the `/` filter still applies. Order follows the full tree (project label, then each node's sessions before its sorted folders) so the list is stable while browsing.
+- Each row: live glyph + display name (folder prefix dropped) + age, fitted to the pane.
+- The column header, preview, Queues pane and key bar are hidden (via an `-compact` app class on the `#extras` wrapper and `Footer`, so the user's preview/queues toggles survive the round trip). The tmux status line stays.
+- The header title becomes `N waiting · M working` (waiting = idle + needs_input); with nothing live the list shows `no running sessions`.
+- Cursor-follow docking, Enter, F9 and F12 behave as in the full layout.
 
 ### Tunables (defaults)
 
