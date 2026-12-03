@@ -84,6 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     live_p.add_argument("--event", required=True,
                         help="Hook event name (SessionStart/UserPromptSubmit/Stop/Notification/SessionEnd).")
     live_p.add_argument("--sid", required=True, help="Session id.")
+    live_p.add_argument("--kind", default=None,
+                        help="Notification type (e.g. permission_prompt → needs_input).")
     live_p.add_argument("--transcript", default=None)
     live_p.add_argument("--cwd", default=None)
     live_p.add_argument("--pid", type=int, default=None)
@@ -259,7 +261,8 @@ def _cmd_live(args) -> int:
     try:
         from . import live as _live
         _live.record_event(_live_path(), event=args.event, session_id=args.sid,
-                            transcript_path=args.transcript, cwd=args.cwd, pid=args.pid)
+                            transcript_path=args.transcript, cwd=args.cwd, pid=args.pid,
+                            kind=args.kind)
     except Exception as e:
         try:
             log = os.path.expanduser("~/.claude/session-explorer.log")

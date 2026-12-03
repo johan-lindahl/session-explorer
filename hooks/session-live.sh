@@ -29,14 +29,16 @@ fi
 [ -n "${CLI}" ] && [ -x "${CLI}" ] || { log "warn: session-live: CLI not found"; exit 0; }
 [ -n "${PAYLOAD}" ] || exit 0
 
-read -r EVENT SID TPATH CWD < <(printf '%s' "${PAYLOAD}" | python3 -c "
+# notification_type is printed second: `read` gives the LAST variable the rest
+# of the line, so the free-form fields (paths may contain spaces) stay last.
+read -r EVENT NTYPE SID TPATH CWD < <(printf '%s' "${PAYLOAD}" | python3 -c "
 import json, sys
 try:
     d = json.loads(sys.stdin.read())
-    print(d.get('hook_event_name',''), d.get('session_id',''),
-          d.get('transcript_path',''), d.get('cwd',''))
+    print(d.get('hook_event_name',''), d.get('notification_type','') or '-',
+          d.get('session_id',''), d.get('transcript_path',''), d.get('cwd',''))
 except Exception:
-    print('', '', '', '')
+    print('', '-', '', '', '')
 " 2>/dev/null)
 
 [ -n "${EVENT}" ] && [ -n "${SID}" ] || exit 0
@@ -49,6 +51,8 @@ except Exception:
 ARGS=(live --event "${EVENT}" --sid "${SID}")
 [ -n "${TPATH}" ] && ARGS+=(--transcript "${TPATH}")
 [ -n "${CWD}" ] && ARGS+=(--cwd "${CWD}")
+# Notification type (permission_prompt → needs_input; idle_prompt → idle).
+[ -n "${NTYPE}" ] && [ "${NTYPE}" != "-" ] && ARGS+=(--kind "${NTYPE}")
 if [ "${EVENT}" = "SessionStart" ]; then
   ARGS+=(--pid "${PPID}")
 fi

@@ -21,3 +21,8 @@ def test_manifest_registers_pretooluse_bash_guard():
     grp = next(h for h in pt if h.get("matcher") == "Bash|Edit|Write|NotebookEdit")
     cmds = [s.get("command", "") for s in grp["hooks"]]
     assert any("pre-tool-use.sh" in c for c in cmds), pt
+
+
+def test_notification_matcher_covers_permission_prompt():
+    n = _manifest()["hooks"]["Notification"]
+    assert [h.get("matcher") for h in n] == ["idle_prompt|permission_prompt"]

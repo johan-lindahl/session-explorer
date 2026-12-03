@@ -1,7 +1,7 @@
 """Volatile live-session registry for session-explorer.
 
 Schema (v1): {"version": 1, "sessions": {session_id: entry}}
-  entry = {"state": "working"|"idle", "last_seen": iso8601,
+  entry = {"state": "working"|"idle"|"needs_input", "last_seen": iso8601,
            "transcript_path": str, "cwd": str, "pid": int (optional)}
   "pid" is present only when known (recorded at SessionStart).
 
@@ -23,6 +23,12 @@ from .index import save as _save  # generic atomic temp-rename writer
 
 WORKING = "working"
 IDLE = "idle"
+# Blocked on a permission prompt (Notification hook, notification_type
+# "permission_prompt"). Demoted back to WORKING by poll() once the transcript
+# grows past `needs_input_at` (the prompt was answered and the tool ran) — no
+# per-tool hook needed. Stop/UserPromptSubmit overwrite it as usual.
+NEEDS_INPUT = "needs_input"
+PERMISSION_PROMPT = "permission_prompt"
 DEFAULT_TTL_SECONDS = 86400  # 24h backstop against PID reuse
 _DEFAULT = {"version": 1, "sessions": {}}
 
@@ -62,7 +68,8 @@ def mutate(path: str, fn: Callable[[dict], dict]) -> dict:
 def record_event(path: str, *, event: str, session_id: str,
                  transcript_path: Optional[str] = None,
                  cwd: Optional[str] = None, pid: Optional[int] = None,
-                 now: Optional[datetime] = None) -> None:
+                 now: Optional[datetime] = None,
+                 kind: Optional[str] = None) -> None:
     ts = (now or datetime.now(timezone.utc)).isoformat()
 
     def m(data: dict) -> dict:
@@ -72,6 +79,7 @@ def record_event(path: str, *, event: str, session_id: str,
             sessions.pop(session_id, None)
             return data
         entry = sessions.get(session_id, {})
+        entry.pop("needs_input_at", None)
         if event == "SessionStart":
             entry["state"] = IDLE
             if transcript_path:
@@ -82,6 +90,11 @@ def record_event(path: str, *, event: str, session_id: str,
                 entry["pid"] = pid
         elif event == "UserPromptSubmit":
             entry["state"] = WORKING
+        elif event == "Notification" and kind == PERMISSION_PROMPT:
+            entry["state"] = NEEDS_INPUT
+            entry["needs_input_at"] = ts
+            if transcript_path:
+                entry["transcript_path"] = transcript_path
         elif event in ("Stop", "Notification"):
             entry["state"] = IDLE
         entry["last_seen"] = ts
@@ -126,6 +139,17 @@ def _alive(entry: dict, now: datetime, ttl_seconds: int) -> bool:
     return age is not None and age <= ttl_seconds
 
 
+def _answered(entry: dict) -> bool:
+    """True when a needs_input entry's transcript was written after the prompt
+    was recorded — the user answered it and the agent moved on. Any doubt
+    (missing transcript, unparseable timestamp) keeps needs_input."""
+    try:
+        asked = datetime.fromisoformat(entry["needs_input_at"]).timestamp()
+        return os.path.getmtime(entry["transcript_path"]) > asked
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
+
+
 def poll(path: str, *, now: Optional[datetime] = None,
          ttl_seconds: int = DEFAULT_TTL_SECONDS) -> Dict[str, str]:
     """Return {session_id: state} for live sessions, pruning dead ones from disk.
@@ -139,7 +163,10 @@ def poll(path: str, *, now: Optional[datetime] = None,
     dead = []
     for sid, entry in sessions.items():
         if _alive(entry, now, ttl_seconds):
-            survivors[sid] = entry.get("state", IDLE)
+            state = entry.get("state", IDLE)
+            if state == NEEDS_INPUT and _answered(entry):
+                state = WORKING
+            survivors[sid] = state
         else:
             dead.append(sid)
     if dead:

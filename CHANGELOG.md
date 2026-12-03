@@ -3,6 +3,27 @@
 All notable changes to session-explorer are documented here. This project
 follows [semantic versioning](https://semver.org/).
 
+## 1.22.0
+
+### Added
+- **Monitor your agents from a phone.** The explorer runs in its own tmux
+  server, so you can attach to it over SSH (`tmux -L session-explorer attach -t
+  explorer`, e.g. from Termius over Tailscale). When the explorer's pane is
+  narrower than 50 columns it now switches to a **compact layout** on its own: a
+  flat list of every running session — icon, short name, age — with an
+  `N waiting · M working` title; the column header, preview, Queues pane and key
+  bar are hidden. Moving the cursor docks that agent beside the list as usual.
+  Back at the desktop the full layout returns on the next keypress, with your
+  cursor and panel toggles as you left them (unless you browsed to another agent
+  on the phone, which then stays selected). Rotating the phone refits the rows.
+- **"Waiting for your permission" state.** A session blocked on a tool-approval
+  prompt now shows a yellow `!` instead of the working spinner (in both
+  layouts), and counts as waiting in the compact title. It is recorded from
+  Claude Code's `permission_prompt` notification (fires once the prompt has
+  waited ~6 s) and switches back to the spinner once the agent writes to its
+  transcript again — no per-tool hook. Plain installs get the new matcher on
+  the next `./install.sh`.
+
 ## 1.21.1
 
 ### Fixed

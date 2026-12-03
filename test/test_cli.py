@@ -562,3 +562,17 @@ def test_launch_records_invoking_cwd(tmp_path, monkeypatch):
     cli._cmd_launch()
     marker = tmp_path / ".claude" / ".session-explorer.launch-cwd"
     assert os.path.realpath(marker.read_text()) == os.path.realpath(str(work))
+
+
+def test_cli_live_permission_prompt_kind_sets_needs_input(tmp_path, monkeypatch):
+    import json as _json
+    from _pkg import cli as _cli
+
+    live_path = tmp_path / "session-explorer-live.json"
+    monkeypatch.setenv("SESSION_EXPLORER_LIVE", str(live_path))
+    _cli.main(["live", "--event", "SessionStart", "--sid", "abc", "--pid", "5"])
+    rc = _cli.main(["live", "--event", "Notification", "--kind", "permission_prompt",
+                    "--sid", "abc"])
+    assert rc == 0
+    data = _json.loads(live_path.read_text())
+    assert data["sessions"]["abc"]["state"] == "needs_input"

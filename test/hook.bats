@@ -243,3 +243,22 @@ PY
   [ "$status" -eq 0 ]
   [ ! -f "$HOME/.claude/.session-explorer.current" ]
 }
+
+@test "session-live.sh forwards the notification type as --kind" {
+  STUB="$BATS_TEST_TMPDIR/cli-args"
+  cat > "$BATS_TEST_TMPDIR/session-explorer" <<EOF2
+#!/usr/bin/env bash
+echo "\$@" >> "$STUB"
+EOF2
+  chmod +x "$BATS_TEST_TMPDIR/session-explorer"
+  export PATH="$BATS_TEST_TMPDIR:$PATH"
+  unset CLAUDE_PLUGIN_ROOT
+
+  echo '{"hook_event_name":"Notification","notification_type":"permission_prompt","session_id":"s9","transcript_path":"/t/s9.jsonl","cwd":"/repo"}' \
+    | "$REPO/hooks/session-live.sh"
+  for _ in $(seq 1 200); do [ -s "$STUB" ] && break; sleep 0.05; done
+
+  run cat "$STUB"
+  [[ "$output" == *"live --event Notification"* ]]
+  [[ "$output" == *"--kind permission_prompt"* ]]
+}

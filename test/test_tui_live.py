@@ -78,10 +78,20 @@ def test_glyph_is_always_glyph_w_cells_wide():
     # rich is vendored under _pkg._vendor; conftest only puts bin/ on the path,
     # so the plain `rich` package isn't importable here.
     from _pkg._vendor.rich.text import Text
-    for state in (None, "idle", "working"):
+    for state in (None, "idle", "working", "needs_input"):
         for frame in range(len(tui.SPINNER_FRAMES)):
             width = Text.from_markup(tui._glyph(state, frame)).cell_len
             assert width == tui.GLYPH_W, f"{state!r} frame {frame} -> {width} cells"
+
+
+def test_glyph_needs_input_is_yellow_bang():
+    for ours in (None, True, False):
+        assert tui._glyph("needs_input", frame=3, ours=ours) == "[yellow]![/] "
+
+
+def test_help_text_mentions_needs_input_glyph():
+    text = tui._help_text()
+    assert "[yellow]![/]" in text and "permission" in text
 
 
 def test_row_label_prepends_glyph_without_disturbing_name():
