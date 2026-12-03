@@ -144,3 +144,70 @@ def test_poll_future_last_seen_is_treated_as_alive(tmp_path):
     future = (T0 + _td(seconds=120)).isoformat()
     lp = _seed(tmp_path, state="idle", pid=os.getpid(), last_seen=future)
     assert live.poll(lp, now=T0) == {"s1": "idle"}
+
+
+# --- needs_input (permission prompt) ---------------------------------------
+
+def _start(lp, tmp_path):
+    live.record_event(lp, event="SessionStart", session_id="s1", pid=os.getpid(), now=T0)
+    return str(tmp_path / "t.jsonl")
+
+
+def test_permission_notification_sets_needs_input(tmp_path):
+    lp = str(tmp_path / "live.json")
+    tp = _start(lp, tmp_path)
+    live.record_event(lp, event="Notification", session_id="s1",
+                      kind="permission_prompt", transcript_path=tp, now=T0)
+    e = live.load(lp)["sessions"]["s1"]
+    assert e["state"] == "needs_input"
+    assert e["needs_input_at"] == T0.isoformat()
+    assert e["transcript_path"] == tp
+
+
+def test_idle_notification_kind_still_sets_idle(tmp_path):
+    lp = str(tmp_path / "live.json")
+    _start(lp, tmp_path)
+    for kind in ("idle_prompt", None):
+        live.record_event(lp, event="UserPromptSubmit", session_id="s1", now=T0)
+        live.record_event(lp, event="Notification", session_id="s1", kind=kind, now=T0)
+        assert live.load(lp)["sessions"]["s1"]["state"] == "idle"
+
+
+def test_stop_and_prompt_clear_needs_input(tmp_path):
+    lp = str(tmp_path / "live.json")
+    _start(lp, tmp_path)
+    live.record_event(lp, event="Notification", session_id="s1", kind="permission_prompt", now=T0)
+    live.record_event(lp, event="Stop", session_id="s1", now=T0)
+    e = live.load(lp)["sessions"]["s1"]
+    assert e["state"] == "idle" and "needs_input_at" not in e
+    live.record_event(lp, event="Notification", session_id="s1", kind="permission_prompt", now=T0)
+    live.record_event(lp, event="UserPromptSubmit", session_id="s1", now=T0)
+    e = live.load(lp)["sessions"]["s1"]
+    assert e["state"] == "working" and "needs_input_at" not in e
+
+
+def _needs_input_with_mtime(tmp_path, delta_seconds):
+    lp = str(tmp_path / "live.json")
+    tp = _start(lp, tmp_path)
+    live.record_event(lp, event="Notification", session_id="s1",
+                      kind="permission_prompt", transcript_path=tp, now=T0)
+    if delta_seconds is not None:
+        open(tp, "w").write("{}\n")
+        ts = (T0 + timedelta(seconds=delta_seconds)).timestamp()
+        os.utime(tp, (ts, ts))
+    return lp
+
+
+def test_poll_demotes_needs_input_when_transcript_grew(tmp_path):
+    lp = _needs_input_with_mtime(tmp_path, 5)
+    assert live.poll(lp, now=T0) == {"s1": "working"}
+
+
+def test_poll_keeps_needs_input_when_transcript_unchanged(tmp_path):
+    lp = _needs_input_with_mtime(tmp_path, -5)
+    assert live.poll(lp, now=T0) == {"s1": "needs_input"}
+
+
+def test_poll_keeps_needs_input_when_transcript_missing(tmp_path):
+    lp = _needs_input_with_mtime(tmp_path, None)
+    assert live.poll(lp, now=T0) == {"s1": "needs_input"}
